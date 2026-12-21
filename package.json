@@ -48,7 +48,7 @@
     "electron-updater": "^6.8.11",
     "pdfjs-dist": "^6.5.438",
     "qrcode-generator": "2.0.4",
-    "systeminformation": "^5.33.34",
+    "systeminformation": "^6.0.3",
     "tar": "^8.1.7",
     "yauzl": "^3.4.0"
   },
