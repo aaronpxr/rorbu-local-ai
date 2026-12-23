@@ -343,7 +343,7 @@ Agent permissions are explicit and default to asking:
 | Read files | allowed, inside the open project |
 | Search the project index | allowed, when one has been built |
 | Write files | staged as a diff you accept or reject |
-| Run commands | you approve each one, unless it is on your allow list |
+| Run commands | you approve each one, unless it is on your allow list. A command that would run changes you have not accepted yet always asks |
 | Network access for commands | off, enforced by the system sandbox on macOS |
 | Leave the project directory | off |
 
@@ -358,7 +358,9 @@ past, and commands hidden inside `sh -c`, `cmd /c`, `find -exec` or `xargs` are 
 too. Your own deny list matches whole words, so `sudo` blocks `sudo …` but not
 `grep sudoers`.
 
-An allow-list entry clears only the one command it names. Anything chained behind it,
+The allow list starts out with commands that only look: `git status`, `git diff`, `ls`, `rg`
+and `grep`. What runs the project's own code, such as `npm test`, is yours to add. An entry
+clears only the one command it names, by that name and not by a path. Anything chained behind it,
 a redirect, or a flag that makes it run another program or write a file - `rg --pre`,
 `git diff --output`, `find -exec` - asks first.
 
