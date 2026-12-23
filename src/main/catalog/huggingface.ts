@@ -59,7 +59,7 @@ async function getJson<T>(url: string, timeoutMs = 12_000): Promise<T> {
 /** What a refusal from the Hub means for the person looking at the catalogue. */
 export function hubRefusal(status: number, what: string): string {
   if (status === 401 || status === 403) {
-    return `Hugging Face refused access to ${what} (HTTP ${status}). The model may be gated: accept its licence on huggingface.co and add a token in Settings → Privacy.`
+    return `Hugging Face refused access to ${what} (HTTP ${status}). Either no such model exists, or it is gated: then accept its licence on huggingface.co and add a token in Settings → Privacy.`
   }
   if (status === 404) return `Hugging Face has nothing at ${what} — the repository may have been renamed or removed.`
   if (status === 429) return 'Hugging Face is rate-limiting requests. Wait a minute, or add a token in Settings → Privacy.'

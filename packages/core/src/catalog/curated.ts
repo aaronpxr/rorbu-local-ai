@@ -48,7 +48,7 @@ export const CURATED: CuratedEntry[] = [
   {
     id: 'qwen3-coder-30b',
     name: 'Qwen3-Coder 30B A3B',
-    repo: 'Qwen/Qwen3-Coder-30B-A3B-Instruct-GGUF',
+    repo: 'unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF',
     publisher: 'Qwen',
     blurb: 'MoE — runs like a 3B while thinking like a 30B. The code agent’s default.',
     params: '30B',
@@ -140,7 +140,7 @@ export const CURATED: CuratedEntry[] = [
     parameterCount: 3.1e9,
     contextLength: 32768,
     capabilities: ['chat', 'code', 'tools'],
-    license: 'apache-2.0',
+    license: 'qwen-research',
     defaultSizeBytes: 1.9 * B,
     tags: ['coder', 'tiny']
   },

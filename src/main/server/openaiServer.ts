@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
-import type { InstalledModel, LocalServerState } from '@shared/types'
+import type { InstalledModel, LocalServerState, Settings } from '@shared/types'
 import { bearerMatches, hostHeaderAllowed, hostnameOf, isLoopback } from './hostGuard'
 import { settings } from '../store/settings'
 import { models } from '../models/registry'
@@ -26,6 +26,12 @@ class HttpError extends StatusError {}
  */
 class LocalServer extends EventEmitter {
   private server: Server | null = null
+  /** The settings the running server goes by; null while it is off. */
+  private live: Settings['server'] | null = null
+  /** Set when a change of settings, not the user, is why the server is off. */
+  private refused = false
+  /** Starts and stops one after the other: two changes in a row must not race. */
+  private queue: Promise<unknown> = Promise.resolve()
   private _state: ServerState = {
     running: false,
     host: '127.0.0.1',
@@ -49,9 +55,54 @@ class LocalServer extends EventEmitter {
     if (settings.get().server.logRequests) this.emit('log', `${new Date().toLocaleTimeString()} ${line}`)
   }
 
-  async start(): Promise<ServerState> {
-    await this.stop()
-    const cfg = settings.get().server
+  start(): Promise<ServerState> {
+    return this.inTurn(() => this.open())
+  }
+
+  stop(): Promise<ServerState> {
+    this.refused = false
+    return this.inTurn(() => this.close())
+  }
+
+  private inTurn(step: () => Promise<ServerState>): Promise<ServerState> {
+    const run = this.queue.then(step)
+    this.queue = run.catch(() => undefined)
+    return run
+  }
+
+  /**
+   * Follows a change of settings while the server runs.
+   *
+   * The key used to be read on every request but checked for only at the start:
+   * emptying the field on a server that listens on the network opened it to
+   * everyone there. And a new address or port was shown but never taken up, so
+   * "this machine only" went on listening on the network. A change now restarts
+   * the server, and what `open` would refuse stops it, with the reason shown.
+   */
+  applySettings(): Promise<void> {
+    return this.inTurn(async () => {
+      const cfg = settings.get().server
+      const before = this.live
+      const running = before !== null
+      if (!running && !(this.refused && cfg.enabled)) return this._state
+      if (before && before.host === cfg.host && before.port === cfg.port && before.apiKey === cfg.apiKey) {
+        this.live = { ...cfg }
+        return this._state
+      }
+      try {
+        await this.open()
+        this.refused = false
+      } catch (err) {
+        this.refused = true
+        this.log(`stopped: ${(err as Error).message}`)
+      }
+      return this._state
+    }).then(() => undefined)
+  }
+
+  private async open(): Promise<ServerState> {
+    await this.close()
+    const cfg = { ...settings.get().server }
 
     // Binding past loopback puts the loaded model on the network. Without a key
     // anything that can route here could use it, so refuse rather than surprise.
@@ -82,6 +133,7 @@ class LocalServer extends EventEmitter {
     const address = server.address()
     const port = typeof address === 'object' && address ? address.port : cfg.port
     setOwnServerPort(port)
+    this.live = cfg
     this.patch({
       running: true,
       host: cfg.host,
@@ -95,9 +147,10 @@ class LocalServer extends EventEmitter {
     return this._state
   }
 
-  async stop(): Promise<ServerState> {
+  private async close(): Promise<ServerState> {
     const server = this.server
     this.server = null
+    this.live = null
     if (server) {
       // close() waits for open connections to end, and a streaming completion
       // never ends on its own — the app would sit there on quit waiting for it.
@@ -111,7 +164,7 @@ class LocalServer extends EventEmitter {
   }
 
   private cors(req: IncomingMessage, res: ServerResponse): void {
-    if (!settings.get().server.cors) return
+    if (!this.live?.cors) return
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', corsAllowHeaders(req.headers['access-control-request-headers']))
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -119,7 +172,7 @@ class LocalServer extends EventEmitter {
   }
 
   private unauthorized(req: IncomingMessage): boolean {
-    return !bearerMatches(req.headers.authorization, settings.get().server.apiKey)
+    return !bearerMatches(req.headers.authorization, this.live?.apiKey ?? '')
   }
 
   private async body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -185,9 +238,13 @@ class LocalServer extends EventEmitter {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const cfg = this.live
+    if (!cfg) {
+      res.destroy()
+      return
+    }
     this.cors(req, res)
 
-    const cfg = settings.get().server
     if (!hostHeaderAllowed(cfg.host, req.headers.host)) {
       const claimed = hostnameOf(req.headers.host)
       this.log(`refused request addressed to ${claimed}`)
@@ -203,7 +260,7 @@ class LocalServer extends EventEmitter {
     // A page in the user's browser can reach 127.0.0.1 as easily as a local
     // tool can. A request carrying an Origin is a browser making a cross-origin
     // call, and only counts when CORS was deliberately switched on for it.
-    if (req.headers.origin && !settings.get().server.cors) {
+    if (req.headers.origin && !cfg.cors) {
       this.log(`refused cross-origin request from ${req.headers.origin}`)
       this.json(res, 403, {
         error: {

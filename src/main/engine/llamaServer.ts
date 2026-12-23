@@ -394,8 +394,12 @@ export class LlamaServer extends EventEmitter {
     const deadline = Date.now() + 10 * 60_000 // big models genuinely take minutes to map
     let lastError = ''
     while (Date.now() < deadline) {
-      if (!child.pid || child.exitCode !== null) {
-        throw new Error(`llama-server exited before it was ready.\n${this.stderrTail.slice(-8).join('')}`)
+      // A process ended by a signal — a crash, or our own stop — leaves the
+      // exit code empty. Looking at that alone kept asking a dead port for ten
+      // minutes, with every other load queued up behind it.
+      if (!child.pid || child.exitCode !== null || child.signalCode !== null) {
+        const how = child.signalCode ? `was ended by ${child.signalCode}` : 'exited'
+        throw new Error(`llama-server ${how} before it was ready.\n${this.stderrTail.slice(-8).join('')}`)
       }
       try {
         const res = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2500) })
