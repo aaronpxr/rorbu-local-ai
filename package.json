@@ -2,7 +2,7 @@
   "name": "rorbu",
   "productName": "Rorbu",
   "desktopName": "rorbu.desktop",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "private": true,
   "description": "Rorbu — a local AI workspace. Chat, a coding agent, and a design agent, all running on models on your own machine.",
   "author": {
