@@ -96,7 +96,14 @@ function handle<K extends InvokeChannel>(
   channel: K,
   fn: (...args: InvokeArgs<K>) => InvokeResult<K> | Promise<InvokeResult<K>>
 ): void {
-  ipcMain.handle(channel, async (_event, ...args) => {
+  ipcMain.handle(channel, async (event, ...args) => {
+    // Second lock behind `will-navigate`: only the top frame of our own page
+    // gets an answer, whatever else a window or a preview frame came to show.
+    const frame = event.senderFrame
+    if (!frame || frame !== event.sender.mainFrame || !ownPage(frame.url)) {
+      console.error(`[ipc] refused ${channel} from ${frame?.url ?? 'a frame that is gone'}`)
+      throw new Error('This page may not talk to Rorbu.')
+    }
     try {
       return await fn(...(args as InvokeArgs<K>))
     } catch (err) {
@@ -105,7 +112,12 @@ function handle<K extends InvokeChannel>(
   })
 }
 
-export function registerIpc(): void {
+let ownPage: (url: string | undefined) => boolean = () => false
+
+/** `isOwn` tells the app's own page from anything else; see `ownPage.ts`. */
+export function registerIpc(isOwn: (url: string | undefined) => boolean): void {
+  ownPage = isOwn
+
   /* ------------------------------------------------------------- window */
 
   handle(CH.windowMinimize, () => BrowserWindow.getFocusedWindow()?.minimize())
@@ -166,7 +178,10 @@ export function registerIpc(): void {
     return shell.openPath(path)
   })
 
-  settings.on('changed', (next: Settings) => broadcast(CH.settingsChanged, next))
+  settings.on('changed', (next: Settings) => {
+    broadcast(CH.settingsChanged, next)
+    void localServer.applySettings()
+  })
 
   /* ----------------------------------------------------------- hardware */
 

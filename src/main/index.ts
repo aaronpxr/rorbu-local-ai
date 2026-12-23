@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell, crashReporter, dialog, powerMonitor, powerSa
 import { join } from 'node:path'
 import { platform } from 'node:process'
 import { registerIpc } from './ipc'
+import { isOwnPage } from './ownPage'
 import { buildMenu } from './menu'
 import { settings } from './store/settings'
 import { applyShellPath } from './shellEnv'
@@ -103,6 +104,12 @@ function watchSleep(): void {
 // the variable would hand any page it names the whole preload API, agent
 // commands included — the same reason the fuses close ELECTRON_RUN_AS_NODE.
 const devRendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
+const indexHtml = join(import.meta.dirname, '../renderer/index.html')
+
+/** The one page the window may show, and the one that may call the main process. */
+function ownPage(url: string | undefined): boolean {
+  return isOwnPage(url, { indexHtml, devUrl: devRendererUrl })
+}
 
 // A remote debugger attached to the packaged app could drive that API too.
 if (app.isPackaged && ['remote-debugging-port', 'remote-debugging-pipe'].some((s) => app.commandLine.hasSwitch(s))) {
@@ -148,10 +155,11 @@ function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
-  // The renderer only ever loads our own bundle; block any in-place navigation.
+  // The window only ever shows our own page; block any other navigation. That
+  // includes other local files: a link in an answer, or a file dropped on the
+  // window, must not end up where the preload hands out `window.rorbu`.
   win.webContents.on('will-navigate', (event, url) => {
-    if (devRendererUrl && url.startsWith(devRendererUrl)) return
-    if (url.startsWith('file://')) return
+    if (ownPage(url)) return
     event.preventDefault()
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
   })
@@ -216,14 +224,12 @@ function createWindow(): BrowserWindow {
       })
   })
 
-  // Sub-frames (design previews) only ever show our own bundle or a blob the
-  // renderer made. The CSP's frame-src says the same; this is the second lock.
+  // Sub-frames (design previews) only ever show a blob the renderer made. The
+  // CSP's frame-src says the same; this is the second lock.
   win.webContents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame) return
     const url = event.url
     if (/^(blob:|about:)/i.test(url)) return
-    if (url.startsWith('file://')) return
-    if (devRendererUrl && url.startsWith(devRendererUrl)) return
     event.preventDefault()
   })
 
@@ -234,7 +240,7 @@ function createWindow(): BrowserWindow {
   if (devRendererUrl) {
     void win.loadURL(devRendererUrl)
   } else {
-    void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+    void win.loadFile(indexHtml)
   }
 
   return win
@@ -299,7 +305,7 @@ if (!singleInstance) {
     applySpellcheck()
     settings.on('changed', applySpellcheck)
 
-    registerIpc()
+    registerIpc(ownPage)
     buildMenu()
 
     mainWindow = createWindow()

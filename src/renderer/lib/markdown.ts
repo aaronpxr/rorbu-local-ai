@@ -1,7 +1,7 @@
 import { marked, type Tokens } from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from './highlight'
-import { safeHref } from '@shared/links'
+import { isSafeExternalHref, safeHref } from '@shared/links'
 import { i18n } from '../i18n'
 
 const ICONS: Record<string, string> = {
@@ -24,6 +24,11 @@ const ICONS: Record<string, string> = {
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+}
+
+/** As `escapeHtml`, leaving entities the text already carries as they are. */
+function escapeText(s: string): string {
+  return s.replace(/&(?!#?\w+;)|[<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 }
 
 /**
@@ -62,6 +67,41 @@ renderer.link = ({ href, title, tokens }: Tokens.Link): string => {
   return `<a href="${escapeHtml(safe)}" title="${escapeHtml(title ?? '')}" data-external>${text}</a>`
 }
 
+/**
+ * Tags models reach for inside Markdown — a line break in a table cell, a key
+ * cap, a folded section. Written without attributes they are formatting and
+ * nothing else, so they keep working.
+ */
+const PLAIN_TAG =
+  /<(\/?)(br|hr|b|i|u|s|em|strong|small|mark|del|ins|sub|sup|kbd|code|p|ul|ol|li|details|summary)\s*\/?>/gi
+
+/**
+ * Raw HTML in an answer is shown as text, apart from the plain tags above.
+ *
+ * Passed through, it could carry a link of its own making, a class or an id of
+ * the app's, or an attribute the click handler below acts on. An answer has no
+ * business writing any of those into the window.
+ */
+renderer.html = ({ text }: Tokens.HTML | Tokens.Tag): string => {
+  let out = ''
+  let at = 0
+  for (const m of text.matchAll(PLAIN_TAG)) {
+    out += escapeText(text.slice(at, m.index)) + `<${m[1]}${m[2].toLowerCase()}>`
+    at = m.index + m[0].length
+  }
+  return out + escapeText(text.slice(at))
+}
+
+/**
+ * The CSP loads no picture from outside the app, so one in an answer was a
+ * broken image. A link says what it is and leaves the choice to the reader.
+ */
+renderer.image = ({ href, title, text }: Tokens.Image): string => {
+  const label = escapeHtml(text || title || href)
+  if (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(href)) return `<img src="${escapeHtml(href)}" alt="${label}">`
+  return `<a href="${escapeHtml(safeHref(href))}" title="${escapeHtml(title ?? '')}" data-external>${label}</a>`
+}
+
 marked.setOptions({ renderer, gfm: true, breaks: true })
 
 export function renderMarkdown(text: string): string {
@@ -92,10 +132,12 @@ export function bindMarkdownEvents(root: HTMLElement, openExternal: (url: string
       }
       return
     }
-    const link = target.closest('a[data-external]') as HTMLAnchorElement | null
+    // No link in an answer ever navigates the window; the ones the renderer
+    // above made open in the browser.
+    const link = target.closest('a') as HTMLAnchorElement | null
     if (link) {
       event.preventDefault()
-      openExternal(link.href)
+      if (link.hasAttribute('data-external') && isSafeExternalHref(link.href)) openExternal(link.href)
     }
   }
   root.addEventListener('click', onClick)
