@@ -5,6 +5,51 @@ What changed for people who use Rorbu, newest first. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow refuses a tag whose
 version has no section here, and uses the section as the release notes.
 
+## [0.9.7] – 2026-12-23
+
+This is a security update. Please install it if you use the code agent or open
+projects and files that other people made.
+
+### Security
+
+- The code agent asks before it runs a command that would execute changes you have not
+  accepted yet, also when the command is on your allow list.
+- The allow list starts out with commands that only look at files. If you never changed the
+  list, `npm test`, `npm run` and `npx tsc` are gone from it; *Always allow* puts them back.
+- The copy of your project that the agent tries things out in can no longer reach back into the
+  project through linked folders, neither when it writes nor when it is cleaned up.
+- Opening a project no longer starts programs named in that project's own git settings.
+- HTML in a model's answer is shown as text, and the window never leaves Rorbu's own page.
+- The local server follows a change of address, port or key right away. It stops if the new
+  settings would open it to the network without a key.
+- The tools that build the installers are up to date and have no known vulnerabilities.
+
+### Fixed
+
+- A runtime that crashes while a model loads is reported right away. Rorbu used to wait
+  for up to ten minutes, and nothing else could load in that time.
+- *Try again* on a failed download works and carries on where it stopped.
+- Qwen3 Coder 30B can be downloaded again; the list pointed to a repository that is gone.
+- Qwen2.5 Coder 3B is listed with its real licence, which allows research use only.
+- Settings say correctly that crash reports stay on your machine and are never sent.
+
+### Installing
+
+The builds are **not signed**, so macOS and Windows warn before the first start:
+
+- **macOS:** `arm64.dmg` for Apple Silicon, `x64.dmg` for Intel. Drag Rorbu to
+  Applications and open it once; macOS refuses. Then choose *Open Anyway* under System
+  Settings → Privacy & Security.
+- **Windows:** `x64-setup.exe` for most PCs, `arm64-setup.exe` for Windows on ARM;
+  `portable.exe` runs without installing. If SmartScreen steps in, choose *More info* →
+  *Run anyway*.
+- **Linux:** prefer the `.deb` or `.rpm`; the `.AppImage` runs without installing.
+
+`SHA256SUMS` lists the checksum of every file, and
+`gh attestation verify <file> --repo aaronpxr/rorbu-local-ai` shows that this repository's release
+workflow built it. Rorbu does not update itself yet; new versions appear on the releases
+page. Models and the llama.cpp runtime are not included: the setup downloads what you pick.
+
 ## [0.9.6] – 2026-12-16
 
 ### Fixed

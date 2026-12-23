@@ -6,7 +6,7 @@ own, no analytics and no telemetry: there is no code in it that reports anything
 you or your use of it to anyone.
 
 This page lists everything Rorbu stores and every way it reaches the network, so you can
-check that claim instead of trusting it. It describes the desktop app as of version 0.9.6.
+check that claim instead of trusting it. It describes the desktop app as of version 0.9.7.
 
 ## What Rorbu stores, and where
 
