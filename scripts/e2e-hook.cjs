@@ -2,6 +2,10 @@
 const { app, dialog } = require('electron')
 const { createServer } = require('node:http')
 const { createServer: createNetServer } = require('node:net')
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { dirname, join } = require('node:path')
+const { pathToFileURL } = require('node:url')
 
 let served = 0
 /** Requests that arrived carrying a schema, and how many were turned down. */
@@ -113,6 +117,18 @@ async function drive(wc) {
   check('a workspace is showing', workspace.value === true, JSON.stringify(workspace))
   check('nothing errored while booting', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '))
 
+  console.log('\nThe window stays on its own page')
+
+  const stray = join(mkdtempSync(join(tmpdir(), 'rorbu-e2e-page-')), 'other.html')
+  writeFileSync(stray, '<!doctype html><title>other</title>')
+  const home = wc.getURL()
+  await run(`(() => { const a = document.createElement('a'); a.href = ${JSON.stringify(pathToFileURL(stray).href)}; document.body.append(a); a.click(); a.remove() })()`)
+  await sleep(600)
+  check('a link to another local file goes nowhere', wc.getURL() === home, wc.getURL())
+  const answers = await run('window.rorbu.app.info().then((i) => Boolean(i.version))')
+  check('and the page still gets answers', answers.value === true, JSON.stringify(answers))
+  rmSync(dirname(stray), { recursive: true, force: true })
+
   console.log('\nEnd-to-end through the real IPC surface')
 
   const probe = await run('window.rorbu.engine.probe()')
@@ -137,6 +153,19 @@ async function drive(wc) {
   })
   const messages = fetched.value?.messages ?? []
   check('stores both turns', messages.length >= 2, `got ${messages.length}`)
+
+  // The fake echoes the message, so this is an answer with HTML of its own.
+  const html = 'one<br>two <a href="/tmp/other.html" class="btn" data-external>open</a> [ok](https://example.com)'
+  await run(`window.rorbu.chat.send({ conversationId: ${JSON.stringify(chatId)}, text: ${JSON.stringify(html)} })`)
+  await waitFor(() => run("Boolean(document.querySelector('.conv-row button'))").then((r) => r.value))
+  await run("document.querySelector('.conv-row button').click()")
+  const shown = await waitFor(async () => {
+    const links = await run("[...document.querySelectorAll('.md a')].map((a) => a.getAttribute('href')).join()")
+    return links.value
+  })
+  check('an answer’s own HTML is text, its Markdown link is a link', shown === 'https://example.com', String(shown))
+  const breaks = await run("[...document.querySelectorAll('.md')].some((m) => m.querySelector('br') && m.textContent.includes('<a href='))")
+  check('and a line break still breaks the line', breaks.value === true, JSON.stringify(breaks))
   const reply = messages.find((m) => m.role === 'assistant')
   check('the model reply came back', Boolean(reply?.content?.includes('ping from the test')), JSON.stringify(reply?.content))
   check('records generation stats', Boolean(reply?.stats && reply.stats.tokens > 0), JSON.stringify(reply?.stats))
