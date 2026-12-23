@@ -1520,7 +1520,7 @@ function testPermissions(dir: string): void {
   check('allow-listed command needs no approval', cmd('git status').allowed && !cmd('git status').needsApproval)
   const unknown = cmd('docker compose up -d')
   check('unknown command asks first', unknown.allowed && unknown.needsApproval, JSON.stringify(unknown))
-  const listed = cmd('npm run build')
+  const listed = cmd('npm run build', { ...perms, allowList: ['npm run'] })
   check('allow-list matches by prefix', listed.allowed && !listed.needsApproval, JSON.stringify(listed))
   check('never means never', !cmd('ls', { ...perms, runCommands: 'never' }).allowed)
   check('always skips the prompt', !cmd('rm -rf node_modules', { ...perms, runCommands: 'always' }).needsApproval)
@@ -1622,7 +1622,7 @@ function testPermissions(dir: string): void {
     'and lets it through when workspace-only is off',
     !cmd('ls /etc', { ...perms, allowList: ['ls'], workspaceOnly: false }).needsApproval
   )
-  check('an ordinary flag is not a path', !cmd('npm run build --silent').needsApproval)
+  check('an ordinary flag is not a path', !cmd('npm run build --silent', { ...perms, allowList: ['npm run'] }).needsApproval)
   check('a relative path inside the project is fine', !cmd('ls src/main', { ...perms, allowList: ['ls'] }).needsApproval)
   check('write inside the project is allowed', checkWrite(join(root, 'src/x.ts'), root, perms).allowed)
   check('write outside the project is blocked', !checkWrite(join(dir, 'elsewhere.ts'), root, perms).allowed)

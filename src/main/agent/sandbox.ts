@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { QUIET_GIT_ENV } from './gitConfig'
 
 /**
  * How an agent command is started: through which shell, with what environment,
@@ -61,7 +62,7 @@ export function launchFor(
 ): Launch {
   // A credential prompt from git has no terminal to appear in, so it would wait
   // until the timeout; failing straight away is the better answer.
-  const env: NodeJS.ProcessEnv = { ...opts.env, GIT_TERMINAL_PROMPT: '0' }
+  const env: NodeJS.ProcessEnv = { ...opts.env, GIT_TERMINAL_PROMPT: '0', ...QUIET_GIT_ENV }
   if (!opts.networkAccess) Object.assign(env, OFFLINE_ENV)
 
   if (opts.platform === 'win32') {

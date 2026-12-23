@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { existsSync, readFileSync, type Dirent } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { join, basename, dirname, relative, resolve, isAbsolute, sep } from 'node:path'
+import { QUIET_GIT, readGit } from './gitConfig'
 import type { FileNode, ProjectInfo, WorkingTreeFile } from '@shared/types'
 import { paths } from '../paths'
 import { JsonFile } from '../store/jsonStore'
@@ -70,14 +71,8 @@ export function isInsideKnownProject(target: string): boolean {
     })
 }
 
-async function git(cwd: string, args: string[]): Promise<string | null> {
-  try {
-    const { stdout } = await run('git', args, { cwd, timeout: 6000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 })
-    return stdout
-  } catch {
-    return null
-  }
-}
+/** Every call here only reads, except the two in `commit`, which say so. */
+const git = readGit
 
 /**
  * Where `path` sits in its repository: the repository's top folder and the
@@ -308,7 +303,7 @@ export async function commit(root: string, message: string, paths: string[]): Pr
     const rel = relative(resolve(root), resolve(root, path))
     if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${path} is outside the project`)
     // `--` so a path that looks like a flag cannot become one.
-    const added = await git(root, ['add', '--', rel])
+    const added = await run('git', [...QUIET_GIT, 'add', '--', rel], { cwd: root, timeout: 20_000, windowsHide: true }).catch(() => null)
     if (added === null) throw new Error(`Could not stage ${path}`)
     picked.push(rel.split(sep).join('/'))
   }
@@ -324,7 +319,7 @@ export async function commit(root: string, message: string, paths: string[]): Pr
     // argument and needs no escaping. Hooks get two minutes: a lint-staged
     // pre-commit routinely needs more than the fifteen seconds this allowed.
     const only = picked.length ? ['--only', '--', ...picked] : []
-    await run('git', ['commit', '-m', subject, ...only], { cwd: root, timeout: 120_000, windowsHide: true })
+    await run('git', [...QUIET_GIT, 'commit', '-m', subject, ...only], { cwd: root, timeout: 120_000, windowsHide: true })
   } catch (err) {
     const detail = (err as { stderr?: string; stdout?: string }).stderr || (err as { stdout?: string }).stdout || ''
     throw new Error(detail.trim().split('\n').slice(0, 3).join(' ') || (err as Error).message, { cause: err })

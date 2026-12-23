@@ -17,6 +17,7 @@ import type { ToolSchema } from '@core/engine/openaiClient'
 import { checkCommand, checkRead, checkWrite, isSecretPath, type Decision } from './permissions'
 import { applyShellPath } from '../shellEnv'
 import { diffText } from '@core/agent/diff'
+import { gitRunsProgram } from './gitConfig'
 import { forgetSandboxExec, launchFor, networkNotice, sandboxFailed, workingSandboxExec } from './sandbox'
 import { clipMiddle } from '@core/engine/context'
 import { grepInWorker, type GrepFile } from './grepWorker'
@@ -917,7 +918,9 @@ async function runCommandTool(args: Args, ctx: ToolContext): Promise<ToolResult>
   const command = String(args.command ?? '').trim()
   const decision = checkCommand(command, ctx.perms, ctx.projectRoot, {
     secrets: () => secretsIn(ctx.projectRoot),
-    realpath: realLocation
+    realpath: realLocation,
+    unreviewed: ctx.pendingEdits.some((e) => !e.applied || ctx.perms.writeFiles === 'always'),
+    gitRuns: () => gitRunsProgram(ctx.projectRoot)
   })
   if (!decision.allowed) {
     ctx.log('error', `blocked: ${command}`, decision.reason, 'error')
@@ -1067,8 +1070,11 @@ async function runCommandTool(args: Args, ctx: ToolContext): Promise<ToolResult>
 /** The staged text of each waiting edit inside the project, by relative path. */
 function stagedFiles(ctx: ToolContext, edits: PendingEdit[]): Map<string, string> {
   const out = new Map<string, string>()
+  const root = realLocation(ctx.projectRoot)
   for (const edit of edits) {
-    const r = relative(ctx.projectRoot, edit.absPath)
+    // Where the file really is: an edit named through a link (a workspace
+    // package under node_modules) belongs to the sources it links to.
+    const r = relative(root, realLocation(edit.absPath))
     if (!r || r.startsWith('..') || isAbsolute(r)) continue
     out.set(r.split(sep).join('/'), edit.newText)
   }

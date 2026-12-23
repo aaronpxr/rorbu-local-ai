@@ -1,9 +1,10 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { copyFile, lstat, mkdir, readdir, readlink, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { copyFile, lstat, mkdir, readdir, readlink, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { QUIET_GIT, QUIET_GIT_ENV } from './gitConfig'
 
 const run = promisify(execFile)
 
@@ -86,7 +87,7 @@ function toRel(root: string, full: string): string {
 
 /** Git, with nothing in the project's config able to run a program on our behalf. */
 function gitArgs(hooks: string, args: string[]): string[] {
-  return ['-c', `core.hooksPath=${hooks}`, '-c', 'core.fsmonitor=false', ...args]
+  return ['-c', `core.hooksPath=${hooks}`, ...QUIET_GIT, ...args]
 }
 
 export class ShadowWorkspace {
@@ -133,9 +134,8 @@ export class ShadowWorkspace {
       copies.push([rel, stamp])
     }
     await inBatches(copies, 32, async ([rel, stamp]) => {
-      const target = join(this.root, rel)
-      await mkdir(dirname(target), { recursive: true })
-      await removeIfNotFile(target)
+      const target = await this.placeFor(rel)
+      if (!target) return
       await copyFile(join(this.projectRoot, rel), target, constants.COPYFILE_FICLONE)
       this.manifest.set(rel, { real: stamp, shadow: (await this.shadowStamp(rel))! })
       this.outputs.delete(rel)
@@ -144,16 +144,18 @@ export class ShadowWorkspace {
     // Gone from the project, and not staged as a new file.
     for (const rel of [...this.manifest.keys()]) {
       if (scan.files.has(rel) || staged.has(rel)) continue
-      await rm(join(this.root, rel), { force: true })
+      await this.removeFile(rel)
       this.manifest.delete(rel)
     }
 
     for (const [rel, text] of staged) {
       const entry = this.manifest.get(rel)
       if (entry?.staged === text && same(entry.shadow, await this.shadowStamp(rel))) continue
-      const target = join(this.root, rel)
-      await mkdir(dirname(target), { recursive: true })
-      await removeIfNotFile(target)
+      // The repository's own files are the user's to change: a staged edit in
+      // there waits for its Accept and does not reach the copy.
+      if (rel.split('/').some((part) => part.toLowerCase() === '.git')) continue
+      const target = await this.placeFor(rel)
+      if (!target) throw new WorkspaceUnavailable(`${rel} is inside a folder the copy only links to`)
       await writeFile(target, text, 'utf8')
       this.manifest.set(rel, { real: scan.files.get(rel) ?? null, shadow: (await this.shadowStamp(rel))!, staged: text })
       this.outputs.delete(rel)
@@ -162,6 +164,7 @@ export class ShadowWorkspace {
     for (const [rel, link] of scan.links) {
       const target = join(this.root, rel)
       if (await lstat(target).catch(() => null)) continue
+      if (!(await this.owns(target))) continue
       try {
         await mkdir(dirname(target), { recursive: true })
         // A junction (absolute, needs no privilege on Windows) for the linked
@@ -230,7 +233,7 @@ export class ShadowWorkspace {
    */
   async discard(paths: string[]): Promise<void> {
     for (const rel of paths) {
-      if (!this.manifest.has(rel)) await rm(join(this.root, rel), { force: true })
+      if (!this.manifest.has(rel)) await this.removeFile(rel)
     }
   }
 
@@ -254,6 +257,43 @@ export class ShadowWorkspace {
   }
 
   /* ------------------------------------------------------------- private */
+
+  /**
+   * Whether `target` lies in the copy itself, with every link on the way
+   * followed. Dependency folders are links into the user's project, and a
+   * workspace package inside them links on to real sources: writing "into the
+   * copy" through one of those changed the project, and cleaning up deleted
+   * from it.
+   */
+  private async owns(target: string): Promise<boolean> {
+    let parent = dirname(target)
+    for (;;) {
+      const real = await realpath(parent).catch(() => null)
+      if (real !== null) {
+        const rel = relative(await realpath(this.root), real)
+        return rel === '' || (rel.split(sep)[0] !== '..' && !isAbsolute(rel))
+      }
+      // A link that points nowhere yet could be given a target by `mkdir`.
+      if ((await lstat(parent).catch(() => null))?.isSymbolicLink()) return false
+      const up = dirname(parent)
+      if (up === parent) return false
+      parent = up
+    }
+  }
+
+  /** The path to write `rel` at, with its folder made, or null when that is not in the copy. */
+  private async placeFor(rel: string): Promise<string | null> {
+    const target = join(this.root, rel)
+    if (!(await this.owns(target))) return null
+    await mkdir(dirname(target), { recursive: true })
+    await removeIfNotFile(target)
+    return target
+  }
+
+  private async removeFile(rel: string): Promise<void> {
+    const target = join(this.root, rel)
+    if (await this.owns(target)) await rm(target, { force: true })
+  }
 
   private async shadowStamp(rel: string): Promise<Stamp | null> {
     const st = await lstat(join(this.root, rel)).catch(() => null)
@@ -404,10 +444,46 @@ function worktreeAdmin(copy: string): string | null {
   }
 }
 
+/**
+ * Takes every link out of the copy before anything deletes it recursively.
+ *
+ * On Windows the dependency folders are junctions, and git's own recursive
+ * delete is known to have followed those into the folder they point at — which
+ * here is the user's real `node_modules`.
+ */
+function unlinkAll(dir: string): void {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isSymbolicLink()) {
+      try {
+        unlinkSync(full)
+      } catch {
+        try {
+          rmdirSync(full)
+        } catch {
+          /* rmSync does not follow links, so nothing outside is at risk */
+        }
+      }
+    } else if (entry.isDirectory()) unlinkAll(full)
+  }
+}
+
 function removeCopy(copy: string, projectRoot: string | null): void {
   const admin = worktreeAdmin(copy)
+  unlinkAll(copy)
   if (admin && projectRoot) {
-    spawnSync('git', ['worktree', 'remove', '--force', copy], { cwd: projectRoot, timeout: 20_000, windowsHide: true })
+    spawnSync('git', [...QUIET_GIT, 'worktree', 'remove', '--force', copy], {
+      cwd: projectRoot,
+      timeout: 20_000,
+      windowsHide: true,
+      env: { ...process.env, ...QUIET_GIT_ENV }
+    })
   }
   rmSync(copy, { recursive: true, force: true })
   // `git worktree remove` cleans this up itself; if git was not there to do
