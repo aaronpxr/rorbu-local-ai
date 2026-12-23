@@ -180,7 +180,14 @@ export class Downloader extends EventEmitter {
 
     const destPath = this.destFor(opts.repo, opts.parts[0].path)
     const existing = this.list().find((j) => j.destPath === destPath && j.status !== 'done' && j.status !== 'cancelled')
-    if (existing) return existing
+    if (existing) {
+      // Asking for it again is asking for it to go on.
+      if (existing.status === 'error' || existing.status === 'paused') {
+        this.parts.set(existing.id, opts.parts)
+        this.resume(existing.id)
+      }
+      return this.jobs.get(existing.id) ?? existing
+    }
 
     // The whole set, before anything starts. Each part checks for itself too,
     // but a 120 GB model in three shards otherwise found out at shard three.
@@ -516,9 +523,14 @@ export class Downloader extends EventEmitter {
     this.controllers.get(id)?.abort()
   }
 
+  /**
+   * Carries on with a paused download, or with one that failed: what arrived
+   * before the connection dropped is still in the `.part` file.
+   */
   resume(id: string): void {
-    const job = this.jobs.get(id)
-    if (!job || job.status !== 'paused') return
+    const stored = this.jobs.get(id)
+    if (!stored || (stored.status !== 'paused' && stored.status !== 'error')) return
+    const job: DownloadJob = { ...stored, error: undefined }
     if (!this.parts.get(id)?.length) {
       this.publish({ ...job, status: 'error', error: 'Dieser Download lässt sich nicht fortsetzen — bitte neu starten.' })
       return
