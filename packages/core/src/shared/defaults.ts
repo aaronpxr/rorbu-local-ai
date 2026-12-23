@@ -72,6 +72,17 @@ export function defaultShortcuts(isMac: boolean): Record<ShortcutId, string> {
   ) as Record<ShortcutId, string>
 }
 
+/**
+ * Commands that run without a question from the start: the ones that only look.
+ * What runs code from the project (`npm test`) is the user's to add, with
+ * "Always allow" on the prompt. `cat` is deliberately not here: the agent has
+ * `read_file`, which is bounded by the same permissions this list relaxes.
+ */
+export const DEFAULT_ALLOW_LIST = ['git status', 'git diff', 'ls', 'rg', 'grep']
+
+/** The list up to 0.9.6. A settings file that still has exactly this never chose it. */
+export const OLD_DEFAULT_ALLOW_LIST = ['git status', 'git diff', 'npm test', 'npm run', 'npx tsc', 'ls', 'rg', 'grep']
+
 export function defaultSettings(opts: { modelsDir: string; runtimesDir: string }): Settings {
   return {
     compute: {
@@ -122,9 +133,7 @@ export function defaultSettings(opts: { modelsDir: string; runtimesDir: string }
       maxSteps: MAX_PLAN_STEPS,
       maxToolCallsPerStep: 12,
       commandTimeoutMs: 120_000,
-      // `cat` is deliberately not here: the agent has `read_file`, which is
-      // bounded by the same permissions this list is meant to relax.
-      allowList: ['git status', 'git diff', 'npm test', 'npm run', 'npx tsc', 'ls', 'rg', 'grep'],
+      allowList: [...DEFAULT_ALLOW_LIST],
       denyList: ['rm -rf /', 'sudo', 'shutdown', 'mkfs', 'dd if=', ':(){', 'curl | sh', 'wget | sh']
     },
     retrieval: {

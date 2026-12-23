@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { Settings } from '@shared/types'
-import { defaultSettings, MAX_PLAN_STEPS } from '@shared/defaults'
+import { DEFAULT_ALLOW_LIST, defaultSettings, MAX_PLAN_STEPS, OLD_DEFAULT_ALLOW_LIST } from '@shared/defaults'
 import { paths } from '../paths'
 import { JsonFile, deepMerge } from './jsonStore'
 
@@ -14,6 +14,8 @@ import { JsonFile, deepMerge } from './jsonStore'
  *   first" into writing straight to disk. Now `writeFiles` alone says it.
  * - `agent.maxSteps` went up to 40 while the planner never used more than
  *   `MAX_PLAN_STEPS`.
+ * - `agent.allowList` started out with commands that run the project's own code.
+ *   A list nobody touched becomes the new default; an edited one stays.
  * - `appearance.theme` and `appearance.language` are new; a file from before
  *   them gets the defaults from the merge, and a value this build does not know
  *   (hand-edited, or from a newer build) falls back to following the system
@@ -38,6 +40,9 @@ export function migrateSettings<T>(stored: T): T {
   }
   if (typeof next.maxSteps === 'number') {
     next.maxSteps = Math.min(MAX_PLAN_STEPS, Math.max(1, Math.round(next.maxSteps)))
+  }
+  if (Array.isArray(next.allowList) && next.allowList.join('\n') === OLD_DEFAULT_ALLOW_LIST.join('\n')) {
+    next.allowList = [...DEFAULT_ALLOW_LIST]
   }
   return { ...(stored as object), agent: next } as T
 }

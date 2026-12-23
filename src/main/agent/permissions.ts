@@ -491,6 +491,20 @@ function sensitiveArgument(
   return null
 }
 
+const READING_PROGRAMS = new Set([...SEARCHERS, 'rg', 'ripgrep', 'ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'file', 'stat', 'dir', 'type', 'findstr'])
+const READING_GIT = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame'])
+
+/**
+ * True for a command that only looks at files. Everything else — a test
+ * runner, a build, an interpreter — runs code from the project, and with it
+ * whatever the agent has just written there.
+ */
+function onlyReads(c: SimpleCommand): boolean {
+  const program = programName(c.argv[0])
+  if (program === 'git') return READING_GIT.has(c.argv[1] ?? '')
+  return READING_PROGRAMS.has(program)
+}
+
 /** What a command check can know about the project beyond its path. */
 export interface CommandContext {
   /**
@@ -501,6 +515,10 @@ export interface CommandContext {
   secrets?: () => string[]
   /** Resolves symlinks, so a link inside the project cannot lead a command out of it. */
   realpath?: (path: string) => string
+  /** True while the project — or the copy the command runs in — holds edits nobody has looked at. */
+  unreviewed?: boolean
+  /** Names the program the repository's own git config would start on a reading command, if any. */
+  gitRuns?: () => string | null
   /** The platform whose shell runs the command; defaults to this one. */
   platform?: NodeJS.Platform
 }
@@ -552,10 +570,20 @@ export function checkCommand(
     for (const allow of perms.allowList) {
       const words = parseShell(allow.trim()).commands[0]?.argv ?? []
       if (!words.length || !startsWithWords(only.argv, words)) continue
+      // `grep` clears the system's grep, not a file of that name in the project.
+      if (only.argv[0] !== words[0] && /[\\/]/.test(only.argv[0])) continue
       // A second command found inside this one — `find -exec`, `xargs`,
       // `sh -c` — is not what the entry cleared.
       const effect = commands.length > 1 ? `${programName(only.argv[0])} runs another command` : hiddenEffect(only)
       if (effect) return { allowed: true, needsApproval: true, reason: effect }
+      // The list says "this command is fine", not "and so is any code it runs".
+      if (context.unreviewed && !onlyReads(only)) {
+        return { allowed: true, needsApproval: true, reason: 'This would run changes you have not accepted yet' }
+      }
+      if (programName(only.argv[0]) === 'git') {
+        const starts = context.gitRuns?.()
+        if (starts) return { allowed: true, needsApproval: true, reason: `This repository’s git config starts another program (${starts})` }
+      }
       return { allowed: true, needsApproval: false, reason: `On your allow list (“${allow.trim()}”)` }
     }
   }
