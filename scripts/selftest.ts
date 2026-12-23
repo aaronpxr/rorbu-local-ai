@@ -148,23 +148,15 @@ import { bearerToken, codesMatch, FailureThrottle, hashToken, newDeviceToken, ne
 import { EventLog, formatSse, parseLastEventId } from '../src/main/companion/events'
 import { txtRecord } from '../src/main/companion/mdns'
 import { loadOrCreateCertificate } from '../src/main/companion/cert'
+import { check, failureCount } from './checks/check'
+import { runAreaChecks } from './checks/index'
 
-let failures = 0
 /**
  * A JSON schema as the checks walk into it by key. The schemas are plain data
  * built for a server, so there is no narrower type to read them through.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
-
-function check(name: string, condition: boolean, detail?: string): void {
-  if (condition) {
-    console.log(`  ok   ${name}`)
-  } else {
-    failures++
-    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`)
-  }
-}
 
 /* ------------------------------------------------------------------ gguf */
 
@@ -6980,12 +6972,14 @@ async function main(): Promise<void> {
     await testCompanionContract(dir)
     await testCompanionBrakes(dir)
     await testCorePorts(dir)
+    await runAreaChecks(dir)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     const appData = selftestScratch()
     if (appData) rmSync(appData, { recursive: true, force: true })
   }
 
+  const failures = failureCount()
   console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`)
   process.exit(failures === 0 ? 0 : 1)
 }
