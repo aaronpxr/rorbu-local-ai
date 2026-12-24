@@ -5,7 +5,7 @@ What changed for people who use Rorbu, newest first. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow refuses a tag whose
 version has no section here, and uses the section as the release notes.
 
-## [0.9.7] – 2026-12-23
+## [0.9.7] – 2026-12-24
 
 This is a security update. Please install it if you use the code agent or open
 projects and files that other people made.
