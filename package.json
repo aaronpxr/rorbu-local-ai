@@ -79,7 +79,7 @@
     "react-i18next": "^18.0.3",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.1",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "zustand": "^5.1.0"
   },
   "overrides": {
