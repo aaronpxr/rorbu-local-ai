@@ -59,7 +59,7 @@
     "@fontsource/inter": "^5.3.1",
     "@phosphor-icons/web": "^2.1.1",
     "@types/node": "^24.19.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^6.3.1",
